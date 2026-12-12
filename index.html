@@ -857,6 +857,102 @@
     .option-3 { bottom: 30%; left: 2%; }
     .option-4 { bottom: 30%; right: 2%; }
 }
+    
+        /* ===== Chat del agente virtual ===== */
+        .bot-chat {
+            position: fixed;
+            left: 50%;
+            bottom: 12px;
+            transform: translateX(-50%);
+            width: min(440px, calc(100vw - 24px));
+            z-index: 50;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .chat-answer {
+            display: none;
+            max-height: 34vh;
+            overflow-y: auto;
+            padding: 12px 14px;
+            background: rgba(30, 41, 59, 0.96);
+            border: 1px solid rgba(56, 189, 248, 0.4);
+            border-radius: 16px;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+            font-size: 14px;
+            line-height: 1.5;
+            color: var(--color-text-secondary);
+            position: relative;
+        }
+        .chat-answer.visible { display: block; animation: fadeIn 0.3s forwards; }
+        .chat-q { font-size: 12px; color: var(--color-accent); margin: 0 24px 6px 0; word-break: break-word; }
+        .chat-a { margin: 0; white-space: pre-line; color: var(--color-text-primary); }
+        .chat-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+        .chat-actions button, .chat-chip {
+            font: inherit;
+            font-size: 12px;
+            color: var(--color-accent);
+            background: transparent;
+            border: 1px solid var(--color-accent);
+            border-radius: 16px;
+            padding: 5px 12px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+        .chat-actions button:hover, .chat-chip:hover {
+            background: var(--color-accent);
+            color: var(--color-bg-primary);
+        }
+        .chat-close {
+            position: absolute;
+            top: 6px;
+            right: 8px;
+            background: none;
+            border: none;
+            color: var(--color-text-secondary);
+            font-size: 18px;
+            cursor: pointer;
+            line-height: 1;
+        }
+        .chat-chips {
+            display: flex;
+            gap: 6px;
+            overflow-x: auto;
+            padding-bottom: 2px;
+            scrollbar-width: none;
+        }
+        .chat-chips::-webkit-scrollbar { display: none; }
+        .chat-chip { white-space: nowrap; background: rgba(30, 41, 59, 0.9); flex: 0 0 auto; }
+        .chat-form {
+            display: flex;
+            gap: 8px;
+            padding: 6px;
+            background: rgba(30, 41, 59, 0.96);
+            border: 1px solid rgba(56, 189, 248, 0.4);
+            border-radius: 24px;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+        }
+        .chat-form input {
+            flex: 1;
+            min-width: 0;
+            background: transparent;
+            border: none;
+            outline: none;
+            color: var(--color-text-primary);
+            font-size: 16px;
+            padding: 6px 12px;
+        }
+        .chat-form input::placeholder { color: #94a3b8; }
+        .chat-form button {
+            border: none;
+            border-radius: 18px;
+            padding: 0 16px;
+            background: var(--color-accent);
+            color: var(--color-bg-primary);
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .chat-form button:hover { background: var(--color-accent-hover); }
     </style>
 </head>
 <body>
@@ -936,6 +1032,16 @@
         <div class="option-desc">Información y redes</div>
     </div>
 </div>
+    </div>
+
+    <!-- Chat del agente virtual -->
+    <div class="bot-chat" id="botChat">
+        <div class="chat-answer" id="chatAnswer" role="status" aria-live="polite"></div>
+        <div class="chat-chips" id="chatChips"></div>
+        <form class="chat-form" id="chatForm" autocomplete="off">
+            <input type="text" id="chatInput" maxlength="120" placeholder="Pregúntame algo sobre Ian..." aria-label="Escribe tu pregunta al asistente">
+            <button type="submit" aria-label="Enviar pregunta">Enviar</button>
+        </form>
     </div>
 
     <!-- Modal - MODIFICADO CON TABS -->
@@ -1366,11 +1472,212 @@ const sectionsData = {
             }, 1000);
         });
     </script>
+    <script>
+    // ===== Agente virtual: responde preguntas usando los mismos datos del sitio (sectionsData) =====
+    (function () {
+        const form = document.getElementById('chatForm');
+        const input = document.getElementById('chatInput');
+        const answerBox = document.getElementById('chatAnswer');
+        const chipsBox = document.getElementById('chatChips');
+
+        const SUGGESTIONS = [
+            '¿Qué certificaciones tienes?',
+            '¿Dónde has trabajado?',
+            '¿Qué sabes de ciberseguridad?',
+            '¿Cómo te contacto?'
+        ];
+
+        const STOP = new Set(['de','la','el','los','las','un','una','unos','unas','que','y','o','en','con','por','para',
+            'tu','tus','tiene','tienes','tienen','sobre','del','al','me','mi','mis','es','se','a','como','cual','cuales',
+            'donde','cuando','dime','cuentame','hablame','quiero','saber','puedes','algo','mas','hay','has','ha','eres',
+            'lo','le','si','no','muy','hacer','haces','ian']);
+
+        // Palabras clave por sección (para preguntas generales como "¿qué certificaciones tienes?")
+        const SECTION_KW = {
+            experiencia: ['experiencia','laboral','trabajo','trabajos','trabajado','trabajaste','empleo','empleos','puesto','puestos','trayectoria','profesional','empresa','empresas'],
+            habilidades: ['habilidad','habilidades','skills','stack','sabes','tecnologia','tecnologias','tecnico','tecnicas','dominas'],
+            academico: ['formacion','estudios','estudiado','estudiaste','estudio','escuela','academico','academica','carrera','educacion','universidad'],
+            certificados: ['certificado','certificados','certificacion','certificaciones','certificate','curso','cursos','diploma','diplomas','credencial'],
+            contacto: ['contacto','contactar','contactarte','correo','email','mail','telefono','celular','whatsapp','linkedin','llamar','contratar','contratarte','disponible','disponibilidad']
+        };
+        const RECENT_KW = ['ultimo','ultima','actual','actualmente','reciente','ahora','recientemente'];
+
+        function norm(s) {
+            return String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                .replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+        }
+        function stem(t) { return t.length > 4 && t.endsWith('s') ? t.slice(0, -1) : t; }
+        function tokens(s) { return norm(s).split(' ').filter(Boolean).map(stem); }
+        function plain(html) { return html.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&'); }
+
+        const KW = {};
+        Object.keys(SECTION_KW).forEach(k => KW[k] = new Set(SECTION_KW[k].map(w => stem(norm(w)))));
+        const RECENT = new Set(RECENT_KW.map(w => stem(norm(w))));
+
+        // Índice de búsqueda construido a partir de sectionsData (siempre sincronizado con el sitio)
+        const index = [];
+        Object.keys(sectionsData).forEach(sid => {
+            const sec = sectionsData[sid];
+            sec.tabs.forEach(tab => {
+                const text = plain(sec.content[tab]);
+                const counts = {};
+                tokens(text).forEach(t => counts[t] = (counts[t] || 0) + 1);
+                index.push({ sid, tab, title: sec.title, nameTokens: new Set(tokens(tab)), titleTokens: new Set(tokens(sec.title)), counts, text });
+            });
+        });
+
+        function summarize(text) {
+            const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+            let out = '';
+            for (const l of lines) {
+                if ((out + l).length > 300 && out) break;
+                out += (out ? '\n' : '') + l;
+                if (out.length >= 220) break;
+            }
+            return out.length < text.replace(/\s+/g, ' ').trim().length ? out + ' …' : out;
+        }
+
+        function find(sid, tab) { return index.find(i => i.sid === sid && i.tab === tab); }
+
+        function tabAnswer(entries, intro) {
+            const top = entries[0];
+            return {
+                text: (intro || `Esto encontré en ${top.title} → ${top.tab}:`) + '\n\n' + summarize(top.text),
+                actions: entries.slice(0, 3).map(e => ({ label: `Ver: ${e.tab}`, sid: e.sid, tab: e.tab }))
+            };
+        }
+
+        function sectionList(sid, intro) {
+            const sec = sectionsData[sid];
+            return {
+                text: `${intro}\n\n${sec.tabs.join(' · ')}`,
+                actions: [{ label: `Abrir ${sec.title}`, sid, tab: sec.tabs[0] }]
+            };
+        }
+
+        function contactAnswer() {
+            const e = find('contacto', 'Contacto');
+            return {
+                text: 'Puedes contactarme por aquí:\n\n' + e.text.split('\n').map(l => l.trim()).filter(Boolean).join('\n'),
+                actions: [{ label: 'Abrir Contacto', sid: 'contacto', tab: 'Contacto' }]
+            };
+        }
+
+        function answer(question) {
+            const n = norm(question);
+            const toks = tokens(question).filter(t => !STOP.has(t) && t.length >= 2);
+
+            if (!n) return null;
+            if (/^(hola|buenas|buenos|hey|que tal|saludos|hi|hello)\b/.test(n) && toks.length <= 2)
+                return { text: '¡Hola! 👋 Soy el asistente de Ian. Puedo contarte sobre su experiencia, habilidades, formación, certificados o cómo contactarlo. ¿Qué te gustaría saber?' };
+            if (/\b(gracias|thanks|genial|perfecto)\b/.test(n) && toks.length <= 2)
+                return { text: '¡Con gusto! 😊 Si quieres saber algo más, aquí estoy.' };
+            if (/\b(ayuda|que puedes|que haces|como funcionas|como funciona)\b/.test(n))
+                return { text: 'Puedo responder preguntas sobre Ian y abrirte la sección correspondiente. Prueba con: "¿qué certificaciones tienes?", "¿dónde trabajaste?", "¿sabes de redes?", "Pre Security" o "¿cómo te contacto?".' };
+            if (/\b(quien eres|quien es ian|presentate|sobre ti|acerca de|perfil)\b/.test(n))
+                return {
+                    text: 'Soy el asistente virtual de Ian, analista de TI con experiencia en soporte técnico, redes, videovigilancia (CCTV) y ciberseguridad nivel inicial, con certificaciones de TryHackMe, Google y Hikvision.',
+                    actions: [{ label: 'Ver experiencia', sid: 'experiencia', tab: sectionsData.experiencia.tabs[0] }, { label: 'Ver certificados', sid: 'certificados', tab: sectionsData.certificados.tabs[0] }]
+                };
+
+            // ¿Qué secciones menciona la pregunta?
+            const hitSections = Object.keys(KW).filter(k => toks.some(t => KW[k].has(t)));
+            if (hitSections.includes('contacto')) return contactAnswer();
+
+            // Último trabajo
+            if (hitSections.includes('experiencia') && toks.some(t => RECENT.has(t))) {
+                const e = find('experiencia', sectionsData.experiencia.tabs[0]);
+                return tabAnswer([e], 'Mi puesto más reciente:');
+            }
+
+            const allKw = new Set(); hitSections.forEach(k => KW[k].forEach(w => allKw.add(w)));
+            const rest = toks.filter(t => !allKw.has(t));
+
+            // Pregunta general sobre una sección ("¿qué certificaciones tienes?")
+            if (hitSections.length && rest.length === 0) {
+                const sid = hitSections[0];
+                const intros = {
+                    experiencia: 'Estos son mis puestos de trabajo y proyectos:',
+                    habilidades: 'Mis áreas técnicas son:',
+                    academico: 'Mi formación académica incluye:',
+                    certificados: 'Mis certificaciones:'
+                };
+                return sectionList(sid, intros[sid]);
+            }
+
+            // Búsqueda por palabras en todo el contenido
+            const scored = index.map(e => {
+                let score = 0;
+                rest.forEach(t => {
+                    if (e.nameTokens.has(t)) score += 5;
+                    if (e.titleTokens.has(t)) score += 2;
+                    if (e.counts[t]) score += 1 + Math.min(e.counts[t] - 1, 3) * 0.3;
+                });
+                if (score > 0) hitSections.forEach(k => { if (e.sid === k) score += 3; });
+                return { e, score };
+            }).filter(x => x.score >= 1).sort((a, b) => b.score - a.score);
+
+            if (scored.length) {
+                const best = scored[0].score;
+                const top = scored.filter(x => x.score >= best * 0.6).map(x => x.e);
+                return tabAnswer(top);
+            }
+
+            if (hitSections.length) return sectionList(hitSections[0], 'Esto es lo que tengo en esa sección:');
+            return { text: 'Mmm, eso no lo encontré en el sitio 🤔. Puedo hablarte de la experiencia, habilidades, formación, certificados o contacto de Ian. ¿Probamos con alguna de esas?' };
+        }
+
+        // ----- Interfaz -----
+        function show(question, res) {
+            answerBox.innerHTML = '';
+            const close = document.createElement('button');
+            close.className = 'chat-close'; close.type = 'button'; close.setAttribute('aria-label', 'Cerrar respuesta'); close.textContent = '×';
+            close.onclick = () => answerBox.classList.remove('visible');
+            const q = document.createElement('p'); q.className = 'chat-q'; q.textContent = '👤 ' + question;
+            const a = document.createElement('p'); a.className = 'chat-a'; a.textContent = res.text;
+            answerBox.append(close, q, a);
+            if (res.actions && res.actions.length) {
+                const box = document.createElement('div'); box.className = 'chat-actions';
+                res.actions.forEach(act => {
+                    const b = document.createElement('button'); b.type = 'button'; b.textContent = act.label;
+                    b.onclick = () => { openModal(act.sid); if (act.tab !== sectionsData[act.sid].tabs[0]) switchTab(act.tab, act.sid); };
+                    box.appendChild(b);
+                });
+                answerBox.appendChild(box);
+            }
+            answerBox.classList.add('visible');
+            answerBox.scrollTop = 0;
+        }
+
+        function ask(question) {
+            question = question.trim();
+            if (!question) return;
+            try { initAudio(); playTone(500, 0.06, 'sine'); } catch (e) {}
+            // El bot "piensa": mira hacia abajo, hacia el chat
+            pupils.left.style.transform = 'translate(0px, 6px)';
+            pupils.right.style.transform = 'translate(0px, 6px)';
+            answerBox.innerHTML = '<p class="chat-a">…</p>';
+            answerBox.classList.add('visible');
+            setTimeout(() => {
+                const res = answer(question) || { text: 'Escribe tu pregunta y te ayudo 🙂' };
+                show(question, res);
+                botCheeks.classList.add('happy');
+                setTimeout(() => botCheeks.classList.remove('happy'), 1200);
+                try { playTone(700, 0.08, 'sine'); } catch (e) {}
+            }, 350);
+        }
+
+        form.addEventListener('submit', e => { e.preventDefault(); ask(input.value); input.value = ''; });
+        SUGGESTIONS.forEach(s => {
+            const c = document.createElement('button');
+            c.type = 'button'; c.className = 'chat-chip'; c.textContent = s;
+            c.onclick = () => ask(s);
+            chipsBox.appendChild(c);
+        });
+    })();
+    </script>
 </body>
 </html>
-
-
-
 
 
 
