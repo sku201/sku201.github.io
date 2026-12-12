@@ -988,6 +988,9 @@
             .bot-chat:not(.open) .chat-chips,
             .bot-chat:not(.open) .chat-form { display: none !important; }
             .chat-answer { max-height: min(calc(var(--vvh, 100dvh) * 0.42), 340px); font-size: 14px; }
+            .bot-chat { max-width: 100%; overflow-x: clip; }
+            .chat-chips { flex-wrap: wrap; overflow: visible; justify-content: flex-start; }
+            .chat-chip { white-space: normal; font-size: 12px; padding: 5px 10px; }
             .chat-form input { font-size: 16px; padding: 10px 14px; }
         }
     </style>
@@ -1528,19 +1531,35 @@ const sectionsData = {
         }
         toggle.addEventListener('click', () => setOpen(!chatBox.classList.contains('open')));
 
-        // Mantiene el chat visible cuando aparece el teclado del teléfono
-        function fitViewport() {
+        // En móvil, el chat se alinea con el área del sitio (mismo ancho y base) y respeta el teclado
+        const siteArea = document.querySelector('.container');
+        function fitChat() {
+            if (!mobileMQ.matches) {
+                ['left', 'width', 'bottom', 'transform'].forEach(p => chatBox.style[p] = '');
+                chatBox.style.removeProperty('--vvh');
+                return;
+            }
+            const host = siteArea.getBoundingClientRect();
             const vv = window.visualViewport;
-            if (!vv) return;
-            const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-            chatBox.style.setProperty('--kb', kb + 'px');
-            chatBox.style.setProperty('--vvh', vv.height + 'px');
+            const visTop = vv ? vv.offsetTop : 0;
+            const visH = vv ? vv.height : window.innerHeight;
+            const edge = Math.min(host.bottom, visTop + visH);
+            const bottom = document.documentElement.clientHeight - edge + 8;
+            chatBox.style.left = (host.left + 8) + 'px';
+            chatBox.style.width = Math.max(200, host.width - 16) + 'px';
+            chatBox.style.transform = 'none';
+            chatBox.style.bottom = Math.max(8, bottom) + 'px';
+            chatBox.style.setProperty('--vvh', visH + 'px');
         }
+        window.addEventListener('resize', fitChat);
+        window.addEventListener('orientationchange', () => setTimeout(fitChat, 300));
+        window.addEventListener('load', () => { fitChat(); setTimeout(fitChat, 400); });
+        if (mobileMQ.addEventListener) mobileMQ.addEventListener('change', fitChat);
         if (window.visualViewport) {
-            window.visualViewport.addEventListener('resize', fitViewport);
-            window.visualViewport.addEventListener('scroll', fitViewport);
-            fitViewport();
+            window.visualViewport.addEventListener('resize', fitChat);
+            window.visualViewport.addEventListener('scroll', fitChat);
         }
+        fitChat();
 
         const SUGGESTIONS = [
             '¿Qué certificaciones tienes?',
